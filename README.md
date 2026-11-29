@@ -4,7 +4,7 @@ A Discord bot for tracking stocks and crypto, with Canadian support.
 It runs 24/7 and handles everything from live quotes and interactive charts to analyst
 ratings, news, watchlists, and price alerts, plus it posts automatically whenever
 something you're tracking makes a big move. Everything here also lives on a companion
-website at [investoweb.vercel.app](https://investoweb.vercel.app), same account, same
+website at [tradeinvesto.xyz](https://tradeinvesto.xyz), same account, same
 data, either surface, and the bot works in any server it's added to, not just one.
 
 ## Commands

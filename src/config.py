@@ -21,7 +21,7 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY") or None
 DATABASE_URL = os.getenv("DATABASE_URL")
 
 # Shown in the bot's Discord presence and used anywhere else the bot points people to the site.
-WEBSITE_URL = "https://investoweb.vercel.app"
+WEBSITE_URL = "https://tradeinvesto.xyz"
 
 # Gates cogs/owner.py's hidden !tell command. ADD ANYONES ID HERE TO ENABLE THEM!!!!!!!!!
 OWNER_DISCORD_IDS = {

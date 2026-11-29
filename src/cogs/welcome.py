@@ -19,7 +19,7 @@ def _build_welcome_embed(bot_user: discord.ClientUser) -> discord.Embed:
             "`/watchlist add AAPL, MSFT`: track your own list\n"
             "`/portfolio buy AAPL 10 150`: log a real position with live profit/loss\n"
             "`/help`: see everything I can do\n\n"
-            f"Everything's also live at [investoweb.vercel.app]({WEBSITE_URL}), sign in with the "
+            f"Everything's also live at [tradeinvesto.xyz]({WEBSITE_URL}), sign in with the "
             "same Discord account, no separate signup.\n\n"
             "Found a bug or have a suggestion? `/feedback` sends it straight to my owner."
         ),
