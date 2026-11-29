@@ -78,7 +78,7 @@ class InvestoBot(commands.Bot):
 
     async def _update_about_me(self):
         # Discord.py has no wrapper for this, PATCH applications/@me is a raw call so the "About Me" also plugs the site.
-        description = f"Track stocks, crypto, and more. Same watchlists, portfolio, and alerts on the web at {WEBSITE_URL}"
+        description = WEBSITE_URL.removeprefix("https://")
         try:
             await self.http.request(Route("PATCH", "/applications/@me"), json={"description": description})
         except discord.HTTPException:
