@@ -45,7 +45,7 @@ class InvestoBot(commands.Bot):
         # Needed so cogs/chat.py can read message text on @ mentions, a privileged intent that also has to be enabled in the Developer Portal or login fails.
         intents.message_content = True
         # Shows up under the bot's name in every server's member list, points people at the site.
-        activity = discord.Activity(type=discord.ActivityType.watching, name=f"stocks on {WEBSITE_URL.removeprefix('https://')}")
+        activity = discord.Activity(type=discord.ActivityType.watching, name=WEBSITE_URL.removeprefix("https://"))
         super().__init__(command_prefix="!", intents=intents, activity=activity)
         # A cooldown trip or any other unhandled error would otherwise look like a dead, unresponsive interaction.
         self.tree.on_error = self._on_app_command_error
@@ -78,7 +78,7 @@ class InvestoBot(commands.Bot):
 
     async def _update_about_me(self):
         # Discord.py has no wrapper for this, PATCH applications/@me is a raw call so the "About Me" also plugs the site.
-        description = WEBSITE_URL.removeprefix("https://")
+        description = f"Track stocks, crypto, and more. Same watchlists, portfolio, and alerts on the web at {WEBSITE_URL}"
         try:
             await self.http.request(Route("PATCH", "/applications/@me"), json={"description": description})
         except discord.HTTPException:
