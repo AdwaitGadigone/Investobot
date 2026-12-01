@@ -33,15 +33,14 @@ def _range_bar(current: float, low: float | None, high: float | None, cur: str, 
     return f"{currency.fmt_native(low, cur)}  {bar}  {currency.fmt_native(high, cur)}"
 
 
-def _ansi_change_line(quote: dict, is_up: bool) -> str:
-    # A fenced code block tagged "ansi" renders real colors on desktop/web, mobile just shows plain monospace instead.
-    esc = chr(27)
+def _change_line(quote: dict, is_up: bool) -> str:
+    # Plain code block, not ```ansi, Discord's ansi color codes only render on desktop/web, every other
+    # client (mobile, some embeds previews, alternate clients) shows the raw escape codes as garbled
+    # text instead of gracefully falling back to plain color-less monospace.
     arrow = "▲" if is_up else "▼"
-    color_code = "32" if is_up else "31"
-    reset = f"{esc}[0m"
-    colored = f"{esc}[1;{color_code}m{arrow} {quote['change']:+.2f} ({quote['change_pct']:+.2f}%){reset}"
+    colored = f"{arrow} {quote['change']:+.2f} ({quote['change_pct']:+.2f}%)"
     prev_close = currency.fmt_native(quote["prev_close"], quote.get("currency"))
-    return f"```ansi\n{colored} today, prev close {prev_close}\n```"
+    return f"```\n{colored} today, prev close {prev_close}\n```"
 
 
 def build_quote_embed(quote: dict) -> discord.Embed:
@@ -52,7 +51,7 @@ def build_quote_embed(quote: dict) -> discord.Embed:
 
     embed = discord.Embed(
         title=f"{quote['name']} ({quote['ticker']})",
-        description=f"### {currency.fmt_native(quote['price'], cur)}\n{_ansi_change_line(quote, is_up)}",
+        description=f"### {currency.fmt_native(quote['price'], cur)}\n{_change_line(quote, is_up)}",
         color=color,
     )
 

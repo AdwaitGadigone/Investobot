@@ -101,18 +101,16 @@ async def _cover_position(guild_id: int, user_id: int, ticker: str, shares: floa
 
 
 def _pl_line(ticker: str, direction: str, shares: float, cost_basis: float, price: float, cur: str | None) -> str:
-    # Same ANSI color trick used elsewhere in the bot, one line per position.
-    esc = chr(27)
+    # Plain line, not ANSI-colored, ```ansi code blocks only render color on desktop/web Discord, every
+    # other client shows the raw escape codes as broken text instead of falling back cleanly.
     pl_dollar = _pl_dollar(direction, shares, cost_basis, price)
     cost_value = shares * cost_basis
     pl_pct = (pl_dollar / cost_value * 100) if cost_value else 0.0
-    color_code = "32" if pl_dollar >= 0 else "31"
-    reset = f"{esc}[0m"
     tag = " (short)" if direction == "short" else ""
     label = "shorted at" if direction == "short" else "avg"
     return (
-        f"{esc}[1;{color_code}m{ticker:<6}{tag}{shares:>8.2f} sh @ {currency.fmt_native_padded(cost_basis, cur)} {label} -> "
-        f"{currency.fmt_native_padded(price, cur)}  {pl_dollar:+,.2f} ({pl_pct:+.1f}%){reset}"
+        f"{ticker:<6}{tag}{shares:>8.2f} sh @ {currency.fmt_native_padded(cost_basis, cur)} {label} -> "
+        f"{currency.fmt_native_padded(price, cur)}  {pl_dollar:+,.2f} ({pl_pct:+.1f}%)"
     )
 
 
@@ -255,11 +253,11 @@ class Portfolio(commands.Cog):
         # that and make Discord reject the whole message instead of just showing fewer lines.
         shown_lines = lines
         hidden_count = 0
-        while shown_lines and len("```ansi\n" + "\n".join(shown_lines) + "\n```") > 3900:
+        while shown_lines and len("```\n" + "\n".join(shown_lines) + "\n```") > 3900:
             shown_lines = shown_lines[:-1]
             hidden_count += 1
 
-        description = "```ansi\n" + "\n".join(shown_lines) + "\n```"
+        description = "```\n" + "\n".join(shown_lines) + "\n```"
         if hidden_count:
             description += f"\n*+{hidden_count} more position{'s' if hidden_count != 1 else ''}, see the full list on the website.*"
 

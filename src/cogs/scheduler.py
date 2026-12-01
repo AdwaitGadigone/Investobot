@@ -51,24 +51,20 @@ def _digest_widths(quotes, ticker_width: int) -> tuple[int, int, int, int]:
 
 
 def _digest_line(quote: dict, widths: tuple[int, int, int, int]) -> str:
-    # Same ANSI color trick as cogs/stocks.py's quote embed, one line per ticker in the digest DM.
-    # Shows today's move as both percent and a real dollar amount, not just percent alone.
+    # Plain line, not ANSI-colored: ```ansi code blocks only render color on desktop/web Discord, every
+    # other client shows the raw escape codes as broken, misaligned text instead of falling back cleanly.
+    # One line per ticker in the digest DM, today's move shown as both percent and a real dollar amount.
     ticker_width, price_width, pct_width, dollar_width = widths
-    esc = chr(27)
     is_up = quote["change_pct"] >= 0
-    color_code = "32" if is_up else "31"
     # Plain ASCII, not the ▲/▼ triangle glyphs, those aren't part of every font's actual monospace
-    # character set, Discord's ansi code block can render them at a slightly different width than a
-    # real character on some platforms, throwing every column after it out of line for that one row
-    # even though the underlying text lines up perfectly (verified: every line here comes out to the
-    # exact same length and column positions before this swap).
+    # character set and can render at a slightly different width than a real character on some
+    # platforms, throwing every column after it out of line for that one row.
     arrow = "^" if is_up else "v"
-    reset = f"{esc}[0m"
     price_str = currency.fmt_native_padded(quote["price"], quote.get("currency"), price_width)
     pct_str = f"{quote['change_pct']:+.2f}%"
     return (
-        f"{esc}[1;{color_code}m{quote['ticker']:<{ticker_width}} {price_str}  "
-        f"{arrow}{pct_str:>{pct_width}}  {_dollar_str(quote['change']):>{dollar_width}}{reset}"
+        f"{quote['ticker']:<{ticker_width}} {price_str}  "
+        f"{arrow}{pct_str:>{pct_width}}  {_dollar_str(quote['change']):>{dollar_width}}"
     )
 
 
@@ -112,36 +108,35 @@ def _portfolio_digest_widths(rows: list[dict], ticker_width: int) -> tuple[int, 
 
 def _portfolio_digest_line(row: dict, widths: tuple[int, int, int, int, int]) -> str:
     # Value, today's move, and all-time P/L (as both percent and a real dollar amount) on one line,
-    # same ANSI-color pattern as the watchlist line above.
+    # plain text, same reasoning as the watchlist line above (no ANSI color).
     ticker_width, value_width, pct_width, pl_pct_width, pl_dollar_width = widths
-    esc = chr(27)
-    reset = f"{esc}[0m"
-    color_code = "32" if row["pl_pct"] >= 0 else "31"
     # Same plain-ASCII swap as the watchlist line above, the triangle glyphs risk a per-platform width
-    # inconsistency in Discord's ansi code block that a real character never has.
+    # inconsistency in Discord's code block that a real character never has.
     today_arrow = "^" if row["today_pct"] >= 0 else "v"
     pl_arrow = "^" if row["pl_pct"] >= 0 else "v"
     value_str = currency.fmt_native_padded(row["value"], row["currency"], value_width)
     return (
-        f"{esc}[1;{color_code}m{row['ticker']:<{ticker_width}} {value_str}  "
+        f"{row['ticker']:<{ticker_width}} {value_str}  "
         f"{today_arrow}{row['today_str']:>{pct_width}}  {pl_arrow}{row['pl_pct_str']:>{pl_pct_width}}  "
-        f"{row['pl_dollar_str']:>{pl_dollar_width}}{reset}"
+        f"{row['pl_dollar_str']:>{pl_dollar_width}}"
     )
 
 
-def _build_ansi_block(lines: list[str], prefix: str = "", limit: int = 4096) -> str:
+def _build_code_block(lines: list[str], prefix: str = "", limit: int = 4096) -> str:
+    # Plain code block, not ```ansi: ANSI color codes only render on desktop/web Discord, every other
+    # client shows the raw escape codes as broken, misaligned text instead of falling back cleanly.
     # Embed descriptions cap at 4096 chars, 4x an embed field's 1024, comfortably fitting even a large
     # watchlist or portfolio (rarely more than 100 lines of about 40 characters each) without ever
     # needing a second "(cont.)" section. Still has a last-resort truncation for a genuinely enormous
     # list, budgeted correctly against the real limit on every shrink, not appended after already being
     # at it, the exact off-by-limit mistake made (and caught) once already earlier in this same file.
     if not lines:
-        return "```ansi\n" + prefix + "\n```"
+        return "```\n" + prefix + "\n```"
 
     shown = list(lines)
     hidden = 0
     while True:
-        body = "```ansi\n" + prefix + "\n".join(shown) + "\n```"
+        body = "```\n" + prefix + "\n".join(shown) + "\n```"
         note = f"\n*+{hidden} more, see the full list on the website.*" if hidden else ""
         if len(body + note) <= limit or not shown:
             return body + note
@@ -151,20 +146,17 @@ def _build_ansi_block(lines: list[str], prefix: str = "", limit: int = 4096) -> 
 
 def _portfolio_digest_summary(total_value: float, total_today: float, total_pl: float, total_cost: float) -> str:
     # Sits above the per-position lines, same shape as the "Total value / Today / All-time" cards on the website.
-    esc = chr(27)
-    reset = f"{esc}[0m"
+    # Plain text, not ANSI-colored, same reasoning as the rest of this file.
     today_base = total_value - total_today
     today_pct = (total_today / today_base * 100) if today_base else 0.0
     pl_pct = (total_pl / total_cost * 100) if total_cost else 0.0
-    today_color = "32" if total_today >= 0 else "31"
-    pl_color = "32" if total_pl >= 0 else "31"
     # Labels padded to a common width and every percent at the same 2-decimal precision as the per-position
     # rows below, "All-time" used to round to 1 decimal while "Today" used 2, an inconsistency worth fixing
     # alongside the rest of this formatting pass, not just the numbers everyone actually complained about.
     return (
         f"{'Total':<9}${total_value:,.2f}\n"
-        f"{esc}[1;{today_color}m{'Today':<9}{total_today:+,.2f} ({today_pct:+.2f}%){reset}\n"
-        f"{esc}[1;{pl_color}m{'All-time':<9}{total_pl:+,.2f} ({pl_pct:+.2f}%){reset}"
+        f"{'Today':<9}{total_today:+,.2f} ({today_pct:+.2f}%)\n"
+        f"{'All-time':<9}{total_pl:+,.2f} ({pl_pct:+.2f}%)"
     )
 
 
@@ -208,7 +200,7 @@ async def _build_digest_embed(
                 lines = [_digest_line(q, widths) for q in quotes]
                 embeds.append(
                     discord.Embed(
-                        title="👀 Watchlist", description=_build_ansi_block(lines), color=discord.Color.blurple()
+                        title="👀 Watchlist", description=_build_code_block(lines), color=discord.Color.blurple()
                     )
                 )
 
@@ -260,15 +252,13 @@ async def _build_digest_embed(
                     " " * (ticker_width + value_width + 4)
                     + f"{'today':>{1 + pct_width}}  {'p/l %':>{1 + pl_pct_width}}  {'p/l $':>{pl_dollar_width}}\n"
                 )
-                # The summary's own ANSI codes need to be inside the same ```ansi fence as the lines below
-                # it, a fence opened AFTER it left those escape codes rendering as literal garbled text.
-                # The caption sits outside the fence instead, markdown italics don't render inside a code
-                # block, and keeping "today" vs "p/l" compact in the header alone wasn't spelling out that
-                # p/l is the position's entire return since you bought it, not anything to do with today.
+                # The caption sits outside the code block, markdown italics don't render inside one, and
+                # keeping "today" vs "p/l" compact in the header alone wasn't spelling out that p/l is
+                # the position's entire return since you bought it, not anything to do with today.
                 caption = "*today = today's move · p/l = your total return since you bought*"
                 if any(r["is_short"] for r in rows):
                     caption += " · *(S) = short position, inverted: it profits when the price drops*"
-                description = caption + "\n" + _build_ansi_block(lines, prefix=summary + "\n" + col_header)
+                description = caption + "\n" + _build_code_block(lines, prefix=summary + "\n" + col_header)
                 embeds.append(discord.Embed(title="💼 Portfolio", description=description, color=discord.Color.blurple()))
 
     if not has_content:
@@ -300,7 +290,7 @@ class DigestContentSelect(discord.ui.Select):
         try:
             await interaction.edit_original_response(embeds=embeds, view=DigestView(self.guild_id, self.user_id, content))
         except discord.HTTPException:
-            # _build_ansi_block above should already prevent this, but a stuck "thinking..." with zero
+            # _build_code_block above should already prevent this, but a stuck "thinking..." with zero
             # feedback is worse than an honest error, this is a safety net not the primary fix.
             log.exception("Failed to edit digest message for user %s", self.user_id)
             await interaction.followup.send("Couldn't update the digest, try `/digest` again in a bit.", ephemeral=True)
@@ -532,7 +522,7 @@ async def _build_server_digest_embed(
             widths = _digest_widths(rows, _ticker_width(r["ticker"] for r in rows))
             lines = [_digest_line(r, widths) for r in rows]
             embeds.append(
-                discord.Embed(title="📋 Tracked", description=_build_ansi_block(lines), color=discord.Color.blurple())
+                discord.Embed(title="📋 Tracked", description=_build_code_block(lines), color=discord.Color.blurple())
             )
         else:
             header.description = "No data available for the tracked list right now."
@@ -551,7 +541,7 @@ async def _build_server_digest_embed(
             widths = _digest_widths(notable, _ticker_width(m["ticker"] for m in notable))
             embeds[-1].add_field(
                 name="🔥 Notable movers",
-                value="```ansi\n" + "\n".join(_digest_line(m, widths) for m in notable) + "\n```",
+                value="```\n" + "\n".join(_digest_line(m, widths) for m in notable) + "\n```",
                 inline=False,
             )
 
