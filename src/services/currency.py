@@ -10,12 +10,11 @@ def fmt_native(amount: float, currency: str | None) -> str:
 
 
 def fmt_native_padded(amount: float, cur: str | None, width: int = 8) -> str:
-    # Same numeric width either way, used inside fixed-width ansi tables where a non-USD row (rare)
-    # just trades the $ prefix for a currency suffix instead of throwing off the column alignment.
-    cur = (cur or "USD").upper()
-    if cur == "USD":
-        return f"${amount:>{width}.2f}"
-    return f"{amount:>{width}.2f} {cur}"
+    # Pads the WHOLE formatted string (prefix or suffix included), not just the digits inside it.
+    # A USD row ("$289.52") and a CAD row ("135.50 CAD") have a totally different shape, padding only
+    # the number and leaving the $ or currency code outside that width meant the two ended up different
+    # total lengths, throwing off every column after this one whenever a table mixed currencies.
+    return f"{fmt_native(amount, cur):>{width}}"
 
 
 async def fmt_price(amount: float, currency: str | None, guild_id: int, user_id: int) -> str:

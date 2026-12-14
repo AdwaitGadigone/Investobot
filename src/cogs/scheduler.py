@@ -44,7 +44,9 @@ def _digest_widths(quotes, ticker_width: int) -> tuple[int, int, int, int]:
     # small, cheap movers doesn't need room reserved for a four-figure price swing that never shows up
     # in it, that reserved space was just dead whitespace stretching the line out, fine on a wide desktop
     # window but genuinely ugly (and sometimes forces horizontal scrolling) on a narrow phone screen.
-    price_width = max((len(f"{q['price']:,.2f}") for q in quotes), default=6)
+    # Measures the WHOLE formatted string ("$289.52" or "135.50 CAD"), not just the digits, a table
+    # mixing USD and non-USD rows needs the real rendered length to size this column correctly.
+    price_width = max((len(currency.fmt_native(q["price"], q.get("currency"))) for q in quotes), default=6)
     pct_width = max((len(f"{q['change_pct']:+.2f}%") for q in quotes), default=6)
     dollar_width = max((len(_dollar_str(q["change"])) for q in quotes), default=6)
     return ticker_width, price_width, pct_width, dollar_width
@@ -88,7 +90,9 @@ def _portfolio_row(p: dict, quote: dict) -> dict:
         "is_short": direction == "short",
         "currency": quote.get("currency") or "USD",
         "value": value,
-        "value_str": f"{value:,.2f}",
+        # Full formatted string ("$1,234.56" or "1,234.56 CAD"), same reasoning as price_width above,
+        # this is what actually gets measured for the column width, not the bare number.
+        "value_str": currency.fmt_native(value, quote.get("currency") or "USD"),
         "today_pct": quote["change_pct"],
         "today_str": f"{quote['change_pct']:+.2f}%",
         "pl_pct": pl_pct,
