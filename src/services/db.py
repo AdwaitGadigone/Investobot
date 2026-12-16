@@ -112,6 +112,26 @@ async def init_db() -> None:
     async with _pool.acquire() as conn:
         # "IF NOT EXISTS" makes this safe to run on every startup, not just the first one.
         await conn.execute(_SCHEMA)
+        # Every table here is meant to be reachable ONLY through this bot's own connection (which owns
+        # the tables and bypasses RLS) or the website's service-role key (same bypass), never through
+        # Supabase's public anon/authenticated API keys, those are exposed client-side by design and get
+        # full CRUD grants on every public table automatically, RLS with zero policies is what actually
+        # blocks them. Enabling it here on every boot means a newly added table can never slip through
+        # unprotected the way currency_pref did, silently, until Supabase's own scanner caught it.
+        await conn.execute("""
+            DO $$
+            DECLARE
+                t text;
+            BEGIN
+                FOR t IN
+                    SELECT c.relname FROM pg_class c
+                    JOIN pg_namespace n ON n.oid = c.relnamespace
+                    WHERE n.nspname = 'public' AND c.relkind = 'r' AND NOT c.relrowsecurity
+                LOOP
+                    EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', t);
+                END LOOP;
+            END$$
+        """)
         # CREATE TABLE IF NOT EXISTS above only helps fresh databases, existing ones need this to pick up new columns.
         await conn.execute("ALTER TABLE digest_optin ADD COLUMN IF NOT EXISTS content TEXT NOT NULL DEFAULT 'watchlist'")
         await conn.execute("ALTER TABLE guild_settings ADD COLUMN IF NOT EXISTS updates_channel_id BIGINT")
