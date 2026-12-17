@@ -102,6 +102,12 @@ CREATE TABLE IF NOT EXISTS currency_pref (
     currency TEXT NOT NULL,
     PRIMARY KEY (guild_id, user_id)
 );
+
+-- Global per-user like portfolio itself, a user's starting capital isn't tied to one server.
+CREATE TABLE IF NOT EXISTS portfolio_capital (
+    user_id BIGINT PRIMARY KEY,
+    initial_amount DOUBLE PRECISION NOT NULL
+);
 """
 
 
@@ -671,3 +677,21 @@ async def clear_currency_pref(guild_id: int, user_id: int) -> bool:
             guild_id, user_id,
         )
         return _affected(status) > 0
+
+
+# What someone says they've put in total, shown next to their live P/L, not derived from any trade,
+# so it's as correct for someone who never logs every real-world deposit/withdrawal as for one who does.
+async def set_initial_capital(user_id: int, amount: float) -> None:
+    async with _pool.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO portfolio_capital (user_id, initial_amount) VALUES ($1, $2) "
+            "ON CONFLICT (user_id) DO UPDATE SET initial_amount = excluded.initial_amount",
+            user_id, amount,
+        )
+
+
+async def get_initial_capital(user_id: int) -> float | None:
+    async with _pool.acquire() as conn:
+        return await conn.fetchval(
+            "SELECT initial_amount FROM portfolio_capital WHERE user_id = $1", user_id
+        )

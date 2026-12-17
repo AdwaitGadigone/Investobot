@@ -204,6 +204,19 @@ class Portfolio(commands.Cog):
         msg = f"Removed your **{ticker}** position." if removed else f"You don't have a position in **{ticker}**."
         await interaction.response.send_message(msg)
 
+    @portfolio_group.command(name="capital", description="Set how much you've put in total, shown next to your P/L")
+    @app_commands.checks.cooldown(1, LIGHT_COOLDOWN_SECONDS)
+    @app_commands.describe(amount="Total amount deposited/invested, in USD")
+    async def portfolio_capital(self, interaction: discord.Interaction, amount: float):
+        if amount <= 0:
+            await interaction.response.send_message("Amount needs to be a positive number.")
+            return
+        await db.set_initial_capital(interaction.user.id, amount)
+        await interaction.response.send_message(
+            f"Set your initial capital to **${amount:,.2f}**. It'll show next to your return in `/portfolio view` "
+            "and on the website."
+        )
+
     @portfolio_group.command(name="view", description="See your holdings and profit/loss")
     @app_commands.checks.cooldown(1, HEAVY_COOLDOWN_SECONDS)
     async def portfolio_view(self, interaction: discord.Interaction):
@@ -270,15 +283,29 @@ class Portfolio(commands.Cog):
         pref = await db.get_currency_pref(interaction.guild_id, interaction.user.id)
         display_value, display_pl = total_value, total_pl
         display_cur = "USD"
+        usd_to_display_rate = 1.0
         if pref and pref != "USD":
             rate = await fx.get_fx_rate("USD", pref)
             if rate is not None:
                 display_value, display_pl, display_cur = total_value * rate, total_pl * rate, pref
+                usd_to_display_rate = rate
 
         pl_sign = "+" if display_pl >= 0 else "-"
         pl_str = f"{pl_sign}{currency.fmt_native(abs(display_pl), display_cur)}"
         embed.add_field(name="Total Value", value=currency.fmt_native(display_value, display_cur), inline=True)
         embed.add_field(name="Total P/L", value=f"{pl_str} ({total_pl_pct:+.1f}%)", inline=True)
+
+        # Self-reported, not derived from any trade, set with /portfolio capital. Lets someone who's deposited
+        # and withdrawn cash outside of logged trades still see a real return figure next to their positions.
+        initial_capital = await db.get_initial_capital(interaction.user.id)
+        if initial_capital:
+            display_capital = initial_capital * usd_to_display_rate
+            capital_pl_pct = (display_value - display_capital) / display_capital * 100
+            embed.add_field(
+                name="vs. Initial Capital",
+                value=f"{currency.fmt_native(display_capital, display_cur)} -> {capital_pl_pct:+.1f}%",
+                inline=True,
+            )
         # A mixed portfolio can have both real-time (Finnhub-covered) and delayed (Yahoo-only) tickers in one embed.
         embed.set_footer(text="Data: Yahoo Finance, real-time price via Finnhub where available")
 
