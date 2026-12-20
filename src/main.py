@@ -7,11 +7,15 @@ from discord.ext import commands
 from discord.http import Route
 
 from config import DEV_GUILD_ID, DISCORD_TOKEN, WEBSITE_URL
+from services import log_buffer
 from services.db import init_db, sync_bot_guilds
 
 # Sets up basic console logging so we can see what the bot is doing while it runs.
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("investo")
+# Keeps the last 200 warnings/errors in memory so the owner-only !errors command can show them
+# without needing the host's own console, same root logger every cog already logs through.
+log_buffer.install()
 
 # Every cog (feature file) the bot loads on startup, add new ones here as the bot grows.
 INITIAL_EXTENSIONS = (
@@ -127,5 +131,5 @@ if __name__ == "__main__":
             log.info("Received KeyboardInterrupt, shutting down")
             break
         except Exception as e:
-            log.error("Unexpected top-level crash: %s — restarting in 15s", e)
+            log.error("Unexpected top-level crash: %s, restarting in 15s", e)
             time.sleep(15)

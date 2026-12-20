@@ -59,7 +59,10 @@ SECTIONS = [
         "`/portfolio short <ticker> <shares> [price]` - open or add to a short position, leave "
         "price blank to use today's live price. You can't be long and short the same ticker at once\n"
         "`/portfolio cover <ticker> <shares>` - buy back shares to reduce or close a short\n"
+        "`/portfolio edit <ticker> [shares] [avg_cost]` - correct a position's numbers directly, no blending\n"
         "`/portfolio remove <ticker>` - fully clear a position\n"
+        "`/portfolio capital <amount>` - set how much you've put in in total, shown as its own return "
+        "next to your P/L, not derived from any trade\n"
         "`/portfolio view` - see every holding with live profit/loss, plus your totals. Short "
         "positions are tagged (S) and their profit/loss is flipped, since they gain when the price drops\n"
         "`/portfolio chart [range]` - an approximate chart of your total portfolio value over time",

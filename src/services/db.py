@@ -375,6 +375,15 @@ async def get_all_updates_channel_ids() -> dict[int, int]:
     return {r["guild_id"]: r["updates_channel_id"] for r in rows}
 
 
+# A deleted channel or a server the bot got kicked from otherwise retries and logs a warning forever,
+# every CHECK_INTERVAL_MINUTES, with no way to ever stop, this is how the scheduler forgets it.
+async def clear_updates_channel_id(guild_id: int) -> None:
+    async with _pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE guild_settings SET updates_channel_id = NULL WHERE guild_id = $1", guild_id
+        )
+
+
 # Daily digest opt-in, one row per person per server, checked every morning by the scheduler.
 async def enable_digest(guild_id: int, user_id: int, content: str = "watchlist") -> bool:
     async with _pool.acquire() as conn:
