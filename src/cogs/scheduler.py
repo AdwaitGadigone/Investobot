@@ -633,14 +633,22 @@ class Scheduler(commands.Cog):
     async def before_heartbeat_loop(self):
         await self.bot.wait_until_ready()
 
-    async def _resolve_channel(self, channel_id: int):
+    async def _resolve_channel(self, channel_id: int, guild_id: int | None = None):
         channel = self.bot.get_channel(channel_id)
         if channel is None:
             try:
                 # get_channel only checks the bot's local cache, fetch_channel asks Discord directly.
                 channel = await self.bot.fetch_channel(channel_id)
+            except (discord.NotFound, discord.Forbidden):
+                # Permanent: the channel's gone or the bot's been kicked/denied access, neither heals itself,
+                # so forget it instead of re-fetching (and re-logging the same warning) every loop forever.
+                if guild_id is not None:
+                    await db.clear_updates_channel_id(guild_id)
+                log.warning("Updates channel %s is gone, cleared it for guild %s", channel_id, guild_id)
+                return None
             except discord.HTTPException:
-                log.warning("Could not resolve updates channel %s", channel_id)
+                # Likely transient (rate limit, Discord-side 5xx), worth retrying next loop, so the setting stays.
+                log.warning("Could not resolve updates channel %s, will retry", channel_id)
                 return None
 
         return channel
@@ -667,7 +675,7 @@ class Scheduler(commands.Cog):
             if channel_id is None:
                 # Nobody in this server has run /notify yet, so there's nowhere to post its alerts.
                 continue
-            channel = await self._resolve_channel(channel_id)
+            channel = await self._resolve_channel(channel_id, guild_id)
             if channel is None:
                 continue
 
@@ -729,7 +737,7 @@ class Scheduler(commands.Cog):
                 # Already covered by _check_movers for this specific guild at a lower threshold, skip to avoid a double alert.
                 if ticker in tracked_by_guild.get(guild_id, []):
                     continue
-                channel = await self._resolve_channel(channel_id)
+                channel = await self._resolve_channel(channel_id, guild_id)
                 if channel is not None:
                     await channel.send(embed=embed)
 
@@ -804,8 +812,17 @@ class Scheduler(commands.Cog):
             if channel is None:
                 try:
                     channel = await self.bot.fetch_channel(cfg["channel_id"])
+                except (discord.NotFound, discord.Forbidden):
+                    # Permanent, same reasoning as _resolve_channel: this only runs once a day, but left
+                    # alone it would've retried and logged the same warning every day forever.
+                    await db.disable_server_digest(cfg["guild_id"])
+                    log.warning(
+                        "Server digest channel %s is gone, disabled digest for guild %s",
+                        cfg["channel_id"], cfg["guild_id"],
+                    )
+                    continue
                 except discord.HTTPException:
-                    log.warning("Could not resolve server digest channel %s for guild %s", cfg["channel_id"], cfg["guild_id"])
+                    log.warning("Could not resolve server digest channel %s for guild %s, will retry", cfg["channel_id"], cfg["guild_id"])
                     continue
 
             tickers = await db.get_tracked(cfg["guild_id"])

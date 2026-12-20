@@ -133,7 +133,13 @@ async def _cached_yahoo_quote(ticker: str) -> dict:
         def _store(t: asyncio.Task, ticker: str = ticker) -> None:
             _quote_inflight.pop(ticker, None)
             if not t.cancelled() and t.exception() is None:
-                _quote_cache[ticker] = (t.result(), time.time())
+                now = time.time()
+                _quote_cache[ticker] = (t.result(), now)
+                # Prunes on write, same pattern as ticker_search.py's cache, a ticker nobody's asked
+                # about since just sat here forever otherwise, never evicted, only ever ignored on read.
+                for k, (_, ts) in list(_quote_cache.items()):
+                    if now - ts >= _QUOTE_CACHE_TTL:
+                        _quote_cache.pop(k, None)
 
         task.add_done_callback(_store)
 
@@ -213,7 +219,16 @@ async def get_price_history(ticker: str, period: str, interval: str):
         def _store(t: asyncio.Task, cache_key: str = cache_key) -> None:
             _history_inflight.pop(cache_key, None)
             if not t.cancelled() and t.exception() is None:
-                _history_cache[cache_key] = (t.result(), time.time())
+                now = time.time()
+                _history_cache[cache_key] = (t.result(), now)
+                # Prunes on write, same pattern as ticker_search.py's cache. Each entry here is a full
+                # pandas DataFrame, not a few bytes, a ticker/range nobody's asked about since used to
+                # sit in memory forever, only ever skipped on read, never actually freed.
+                for k, (_, ts) in list(_history_cache.items()):
+                    k_interval = k.rsplit(":", 1)[-1]
+                    k_ttl = _HISTORY_CACHE_TTL_INTRADAY if k_interval.endswith(("m", "h")) else _HISTORY_CACHE_TTL_DAILY
+                    if now - ts >= k_ttl:
+                        _history_cache.pop(k, None)
 
         task.add_done_callback(_store)
 
@@ -492,6 +507,10 @@ async def get_period_change(ticker: str, period: str) -> dict | None:
         if not points:
             return None
         _period_change_cache[ticker] = (points, now)
+        # Prunes on write, same pattern as ticker_search.py's cache.
+        for k, (_, ts) in list(_period_change_cache.items()):
+            if now - ts >= _PERIOD_CHANGE_CACHE_TTL:
+                _period_change_cache.pop(k, None)
 
     now_time = datetime.now(timezone.utc).timestamp()
     completed = [p for p in points if now_time - p[0] > 6 * 24 * 60 * 60]
@@ -592,3 +611,13 @@ def _fetch_fear_greed_sync() -> dict | None:
 async def get_crypto_fear_greed() -> dict | None:
     # A free, no-key index (alternative.me), crypto only, there's no equivalent free source for stocks.
     return await asyncio.to_thread(_fetch_fear_greed_sync)
+
+
+# Lets the owner-only !stats command show these are actually bounded in practice, not just in theory.
+def cache_sizes() -> dict[str, int]:
+    return {
+        "quote": len(_quote_cache),
+        "history": len(_history_cache),
+        "period_change": len(_period_change_cache),
+        "name": len(_name_cache),
+    }
