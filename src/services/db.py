@@ -168,6 +168,88 @@ async def init_db() -> None:
                 END IF;
             END$$
         """)
+        # NOT wired in yet on purpose: _migrate_cdr_tickers rewrites real saved tickers across 5 tables,
+        # it needs to run once against a real database and be verified before every bot boot runs it
+        # automatically. Call it manually (or uncomment the line below) only once that's been checked.
+        # await _migrate_cdr_tickers(conn)
+
+
+# Mirrors Investo-web's src/lib/market/cdrs.js RETIRED_NE_TO_TO exactly (kept in sync by hand, the two
+# repos don't share code). CIBC's CDRs were voluntarily delisted from Cboe Canada (.NE) and relisted on
+# the TSX (.TO), completed December 23 2025; McDonald's CDR root also renamed MCDS -> MCD, August 2026.
+# Anyone who saved one of these tickers before today has it stuck on a symbol that no longer resolves.
+_RETIRED_CDR_TICKERS = {
+    "AAPL.NE": "AAPL.TO", "ABBV.NE": "ABBV.TO", "AMD.NE": "AMD.TO", "AMZN.NE": "AMZN.TO",
+    "BOFA.NE": "BOFA.TO", "BRK.NE": "BRK.TO", "COLA.NE": "COLA.TO", "COST.NE": "COST.TO",
+    "CRM.NE": "CRM.TO", "CSCO.NE": "CSCO.TO", "CVS.NE": "CVS.TO", "DIS.NE": "DIS.TO",
+    "GOOG.NE": "GOOG.TO", "GS.NE": "GS.TO", "HD.NE": "HD.TO", "HON.NE": "HON.TO",
+    "IBM.NE": "IBM.TO", "JPM.NE": "JPM.TO", "MA.NE": "MA.TO", "MCDS.NE": "MCD.TO",
+    "META.NE": "META.TO", "MSFT.NE": "MSFT.TO", "NFLX.NE": "NFLX.TO", "NKE.NE": "NKE.TO",
+    "NVDA.NE": "NVDA.TO", "PFE.NE": "PFE.TO", "PG.NE": "PG.TO", "PYPL.NE": "PYPL.TO",
+    "SBUX.NE": "SBUX.TO", "TSLA.NE": "TSLA.TO", "UNH.NE": "UNH.TO", "UPS.NE": "UPS.TO",
+    "VISA.NE": "VISA.TO", "VZ.NE": "VZ.TO", "WMT.NE": "WMT.TO",
+}
+
+
+async def _migrate_cdr_tickers(conn: asyncpg.Connection) -> None:
+    old_tickers = list(_RETIRED_CDR_TICKERS.keys())
+    new_tickers = list(_RETIRED_CDR_TICKERS.values())
+    mapping = "(SELECT * FROM unnest($1::text[], $2::text[]) AS m(old_ticker, new_ticker)) m"
+
+    # alerts has no uniqueness on ticker at all, a plain rename can never collide with another row.
+    await conn.execute(
+        f"UPDATE alerts a SET ticker = m.new_ticker FROM {mapping} WHERE a.ticker = m.old_ticker",
+        old_tickers, new_tickers,
+    )
+
+    # Global caches, PK is ticker alone: drop the stale row if the new ticker's already cached fresh,
+    # otherwise just rename it, no user data lives in either of these two.
+    for table in ("price_target_cache", "breaking_move_alerts"):
+        await conn.execute(
+            f"DELETE FROM {table} t USING {mapping} "
+            f"WHERE t.ticker = m.old_ticker AND EXISTS (SELECT 1 FROM {table} t2 WHERE t2.ticker = m.new_ticker)",
+            old_tickers, new_tickers,
+        )
+        await conn.execute(
+            f"UPDATE {table} t SET ticker = m.new_ticker FROM {mapping} WHERE t.ticker = m.old_ticker",
+            old_tickers, new_tickers,
+        )
+
+    # tracked (guild_id, ticker) and watchlist (guild_id, user_id, ticker): delete the old row first if
+    # that same scope already has the new ticker saved too (the rename would otherwise violate the
+    # primary key), then rename everything that's left.
+    await conn.execute(
+        f"DELETE FROM tracked t USING {mapping} WHERE t.ticker = m.old_ticker "
+        "AND EXISTS (SELECT 1 FROM tracked t2 WHERE t2.guild_id = t.guild_id AND t2.ticker = m.new_ticker)",
+        old_tickers, new_tickers,
+    )
+    await conn.execute(
+        f"UPDATE tracked t SET ticker = m.new_ticker FROM {mapping} WHERE t.ticker = m.old_ticker",
+        old_tickers, new_tickers,
+    )
+    await conn.execute(
+        f"DELETE FROM watchlist w USING {mapping} WHERE w.ticker = m.old_ticker "
+        "AND EXISTS (SELECT 1 FROM watchlist w2 WHERE w2.guild_id = w.guild_id AND w2.user_id = w.user_id AND w2.ticker = m.new_ticker)",
+        old_tickers, new_tickers,
+    )
+    await conn.execute(
+        f"UPDATE watchlist w SET ticker = m.new_ticker FROM {mapping} WHERE w.ticker = m.old_ticker",
+        old_tickers, new_tickers,
+    )
+
+    # portfolio's live PK is (user_id, ticker) (see the migration above), not (guild_id, user_id, ticker).
+    # Nobody could have held a real position in e.g. "AAPL.TO" before today, that symbol only resolves
+    # to anything as of this migration, so the delete branch here is believed unreachable in practice,
+    # kept anyway since a silently-dropped position would be real money, not just a duplicated bookmark.
+    await conn.execute(
+        f"DELETE FROM portfolio p USING {mapping} WHERE p.ticker = m.old_ticker "
+        "AND EXISTS (SELECT 1 FROM portfolio p2 WHERE p2.user_id = p.user_id AND p2.ticker = m.new_ticker)",
+        old_tickers, new_tickers,
+    )
+    await conn.execute(
+        f"UPDATE portfolio p SET ticker = m.new_ticker FROM {mapping} WHERE p.ticker = m.old_ticker",
+        old_tickers, new_tickers,
+    )
 
 
 def _affected(status: str) -> int:

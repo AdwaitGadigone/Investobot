@@ -20,7 +20,7 @@ from services import currency, db, fx, market_data
 log = logging.getLogger("investo.scheduler")
 
 
-# CDR tickers (WDC.NE, TSLA.NE, XEQT.TO...) run 2-4 chars longer than a plain US ticker, a fixed <6
+# CDR tickers (WDC.TO, TSLA.TO, XEQT.TO...) run 2-4 chars longer than a plain US ticker, a fixed <6
 # padding looked fine until one of those showed up and threw off every column after it for the rest
 # of the list, this cap is generous enough for the longest realistic symbol without wasting space
 # on every line just because one CDR happened to be in the list.
