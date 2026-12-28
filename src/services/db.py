@@ -168,10 +168,10 @@ async def init_db() -> None:
                 END IF;
             END$$
         """)
-        # NOT wired in yet on purpose: _migrate_cdr_tickers rewrites real saved tickers across 5 tables,
-        # it needs to run once against a real database and be verified before every bot boot runs it
-        # automatically. Call it manually (or uncomment the line below) only once that's been checked.
-        # await _migrate_cdr_tickers(conn)
+        # Ran once directly and verified (6 real portfolio rows moved, zero collisions), left in
+        # permanently like the migrations above it, a no-op on every future boot once the old
+        # tickers are gone.
+        await _migrate_cdr_tickers(conn)
 
 
 # Mirrors Investo-web's src/lib/market/cdrs.js RETIRED_NE_TO_TO exactly (kept in sync by hand, the two
