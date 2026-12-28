@@ -613,6 +613,12 @@ async def get_crypto_fear_greed() -> dict | None:
     return await asyncio.to_thread(_fetch_fear_greed_sync)
 
 
+# Reuses whatever get_quote already learned about this ticker instead of insights.py paying for its
+# own separate (slower) t.info call just to classify a ticker as a stock/ETF/crypto.
+def get_cached_quote_type(ticker: str) -> str | None:
+    return _quote_type_cache.get(ticker.upper())
+
+
 # Lets the owner-only !stats command show these are actually bounded in practice, not just in theory.
 def cache_sizes() -> dict[str, int]:
     return {

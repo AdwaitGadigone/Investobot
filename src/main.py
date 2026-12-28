@@ -40,6 +40,7 @@ INITIAL_EXTENSIONS = (
     "cogs.insights",
     "cogs.compare",
     "cogs.currency",
+    "cogs.community_insights",
 )
 
 

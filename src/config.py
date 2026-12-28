@@ -57,6 +57,9 @@ BREAKING_WATCH_TICKERS = [
 # 8:30 AM Eastern, written as a fixed UTC time since Discord's scheduler doesn't know about DST, so this drifts an hour for a few weeks twice a year, fine for a morning summary.
 DIGEST_TIME_UTC = time(hour=12, minute=30, tzinfo=timezone.utc)
 
+# An hour after the digest, so the two daily jobs never compete for the same burst of Yahoo requests.
+DAILY_PRICES_TIME_UTC = time(hour=13, minute=30, tzinfo=timezone.utc)
+
 # Gemini's free tier has no billing requirement at all, which is what /rating's AI take runs on.
 # Pinned to a specific version instead of a "latest" alias: the alias silently moved to gemini-3.7-flash
 # once already (5 RPM / 20 RPD free tier, much tighter than the old limits) and caused live 429s.

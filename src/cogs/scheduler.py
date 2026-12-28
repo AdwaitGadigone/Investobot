@@ -10,12 +10,13 @@ from config import (
     BREAKING_MOVE_THRESHOLD_PCT,
     BREAKING_WATCH_TICKERS,
     CHECK_INTERVAL_MINUTES,
+    DAILY_PRICES_TIME_UTC,
     DIGEST_TIME_UTC,
 )
 from cogs.alerts import _set_alert
 from cogs.portfolio import _buy_position, _cover_position, _pl_dollar, _sell_position, _short_position
 from cogs.stocks import build_quote_embed
-from services import currency, db, fx, market_data
+from services import currency, db, fx, insights, market_data
 
 log = logging.getLogger("investo.scheduler")
 
@@ -594,12 +595,14 @@ class Scheduler(commands.Cog):
         self.check_loop.start()
         self.digest_loop.start()
         self.heartbeat_loop.start()
+        self.daily_prices_loop.start()
 
     def cog_unload(self):
         # Stops every loop cleanly so a hot-reload during development doesn't leave duplicates running.
         self.check_loop.cancel()
         self.digest_loop.cancel()
         self.heartbeat_loop.cancel()
+        self.daily_prices_loop.cancel()
 
     # tasks.loop turns this into a function that automatically repeats itself every CHECK_INTERVAL_MINUTES.
     @tasks.loop(minutes=CHECK_INTERVAL_MINUTES)
@@ -631,6 +634,16 @@ class Scheduler(commands.Cog):
 
     @heartbeat_loop.before_loop
     async def before_heartbeat_loop(self):
+        await self.bot.wait_until_ready()
+
+    # One row per tracked ticker per day, this is the only thing in the whole bot that keeps price
+    # history over time, everything else only ever looks at "right now."
+    @tasks.loop(time=DAILY_PRICES_TIME_UTC)
+    async def daily_prices_loop(self):
+        await insights.collect_today()
+
+    @daily_prices_loop.before_loop
+    async def before_daily_prices_loop(self):
         await self.bot.wait_until_ready()
 
     async def _resolve_channel(self, channel_id: int, guild_id: int | None = None):
