@@ -62,8 +62,10 @@ class Alerts(commands.Cog):
         direction: app_commands.Choice[str],
         price: float,
     ):
-        ok, message = await _set_alert(interaction.guild_id, interaction.user.id, ticker, direction.value, price)
-        await interaction.response.send_message(message)
+        # The price check can take longer than Discord's 3-second window.
+        await interaction.response.defer()
+        _, message = await _set_alert(interaction.guild_id, interaction.user.id, ticker, direction.value, price)
+        await interaction.followup.send(message)
 
     @alert_group.command(name="list", description="Show your active price alerts")
     @app_commands.checks.cooldown(1, LIGHT_COOLDOWN_SECONDS)

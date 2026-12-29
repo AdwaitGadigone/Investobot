@@ -607,9 +607,16 @@ class Scheduler(commands.Cog):
     # tasks.loop turns this into a function that automatically repeats itself every CHECK_INTERVAL_MINUTES.
     @tasks.loop(minutes=CHECK_INTERVAL_MINUTES)
     async def check_loop(self):
-        await self._check_movers()
-        await self._check_breaking_moves()
-        await self._check_alerts()
+        await self._run_safely(self._check_movers)
+        await self._run_safely(self._check_breaking_moves)
+        await self._run_safely(self._check_alerts)
+
+    async def _run_safely(self, job):
+        # An uncaught error stops a tasks.loop for good until the bot restarts, so log it and let the next run try again.
+        try:
+            await job()
+        except Exception:
+            log.exception("Scheduled job %s failed", job.__name__)
 
     # before_loop runs once before the very first iteration of the loop above.
     @check_loop.before_loop
@@ -620,8 +627,8 @@ class Scheduler(commands.Cog):
     # A time= loop fires once a day at that exact clock time instead of repeating on an interval.
     @tasks.loop(time=DIGEST_TIME_UTC)
     async def digest_loop(self):
-        await self._send_digests()
-        await self._send_server_digests()
+        await self._run_safely(self._send_digests)
+        await self._run_safely(self._send_server_digests)
 
     @digest_loop.before_loop
     async def before_digest_loop(self):
@@ -630,7 +637,7 @@ class Scheduler(commands.Cog):
     # Short interval on purpose, this is what the website's status page uses to tell if the bot is actually alive.
     @tasks.loop(minutes=2)
     async def heartbeat_loop(self):
-        await db.update_heartbeat()
+        await self._run_safely(db.update_heartbeat)
 
     @heartbeat_loop.before_loop
     async def before_heartbeat_loop(self):
@@ -640,7 +647,7 @@ class Scheduler(commands.Cog):
     # history over time, everything else only ever looks at "right now."
     @tasks.loop(time=DAILY_PRICES_TIME_UTC)
     async def daily_prices_loop(self):
-        await insights.collect_today()
+        await self._run_safely(insights.collect_today)
 
     @daily_prices_loop.before_loop
     async def before_daily_prices_loop(self):
@@ -711,7 +718,12 @@ class Scheduler(commands.Cog):
                 if abs(quote["change_pct"]) >= BIG_MOVE_THRESHOLD_PCT and last_alert != today:
                     embed = build_quote_embed(quote)
                     embed.title = f"📈 Big move: {embed.title}" if quote["change"] >= 0 else f"📉 Big move: {embed.title}"
-                    await channel.send(content=ping, embed=embed)
+                    try:
+                        await channel.send(content=ping, embed=embed)
+                    except discord.HTTPException:
+                        # Usually a missing permission, the rest of this server's tickers would fail the same way.
+                        log.warning("Could not post alerts to channel %s", channel_id)
+                        break
                     await db.set_last_alert_date(guild_id, ticker, today)
 
     async def _check_breaking_moves(self):
@@ -752,7 +764,10 @@ class Scheduler(commands.Cog):
                     continue
                 channel = await self._resolve_channel(channel_id, guild_id)
                 if channel is not None:
-                    await channel.send(embed=embed)
+                    try:
+                        await channel.send(embed=embed)
+                    except discord.HTTPException:
+                        log.warning("Could not post breaking move to channel %s", channel_id)
 
             await db.set_breaking_alert_date(ticker, today)
 

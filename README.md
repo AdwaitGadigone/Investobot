@@ -9,6 +9,10 @@ something you're tracking makes a big move. Everything here also lives on a comp
 website at [tradeinvesto.xyz](https://tradeinvesto.xyz), same account, same
 data, either surface, and the bot works in any server it's added to, not just one.
 
+![The companion website showing Shopify's price and chart](docs/website.png)
+
+*The companion website. The bot uses the same data. Its code is in the [Investo repo](https://github.com/AdwaitGadigone/Investo).*
+
 ## Commands
 
 | Command | What it does |
