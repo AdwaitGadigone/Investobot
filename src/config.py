@@ -63,12 +63,15 @@ DAILY_PRICES_TIME_UTC = time(hour=13, minute=30, tzinfo=timezone.utc)
 # Gemini's free tier has no billing requirement at all, which is what /rating's AI take runs on.
 # Pinned to a specific version instead of a "latest" alias: the alias silently moved to gemini-3.7-flash
 # once already (5 RPM / 20 RPD free tier, much tighter than the old limits) and caused live 429s.
-# gemini-2.0-flash is the current stable free-tier model: 15 RPM, 1500 RPD. Re-verify limits at
-# aistudio.google.com/rate-limit if 429s appear again, and bump the version number if Google deprecates this one.
+# gemini-3.8-flash only gets 20 free requests a day, shared with the website, so the fallback below matters.
+# Re-verify limits at aistudio.google.com/rate-limit, and bump the version number if Google deprecates this one.
 ANALYST_TAKE_MODEL = "gemini-3.8-flash"
 
 # Same model, kept as its own setting in case chat and /rating ever need different tuning.
 CHAT_MODEL = "gemini-3.8-flash"
+
+# Steps in when the main model is out of free requests or overloaded. It has its own separate quota.
+GEMINI_FALLBACK_MODEL = "gemini-3.5-flash-lite"
 
 # Shared cap across every Gemini call (chat + analyst take + sentiment), kept under the free tier so
 # nothing ever bills. Verify gemini-3.8-flash free tier limits at aistudio.google.com/rate-limit if

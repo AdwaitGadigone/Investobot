@@ -21,59 +21,31 @@ from services import currency, db, fx, insights, market_data
 log = logging.getLogger("investo.scheduler")
 
 
-# CDR tickers (WDC.TO, TSLA.TO, XEQT.TO...) run 2-4 chars longer than a plain US ticker, a fixed <6
-# padding looked fine until one of those showed up and threw off every column after it for the rest
-# of the list, this cap is generous enough for the longest realistic symbol without wasting space
-# on every line just because one CDR happened to be in the list.
-_MAX_TICKER_WIDTH = 10
-
-
-def _ticker_width(tickers) -> int:
-    # Computed per-list instead of a single global constant, so a watchlist of only short tickers still
-    # aligns tight, this is what actually guarantees every column lines up regardless of what's in it.
-    return min(max((len(t) for t in tickers), default=6), _MAX_TICKER_WIDTH)
-
-
 def _dollar_str(amount: float) -> str:
     # "+$1,234.56" / "-$1,234.56", used anywhere a raw dollar change or P/L amount is shown, not just a
     # plain price, the sign belongs before the $ to read naturally instead of "$+1,234.56".
     return f"{'+' if amount >= 0 else '-'}${abs(amount):,.2f}"
 
 
-def _digest_widths(quotes, ticker_width: int) -> tuple[int, int, int, int]:
-    # Every numeric column sized to the actual numbers in THIS list, not a fixed guess, a watchlist of
-    # small, cheap movers doesn't need room reserved for a four-figure price swing that never shows up
-    # in it, that reserved space was just dead whitespace stretching the line out, fine on a wide desktop
-    # window but genuinely ugly (and sometimes forces horizontal scrolling) on a narrow phone screen.
-    # Measures the WHOLE formatted string ("$289.52" or "135.50 CAD"), not just the digits, a table
-    # mixing USD and non-USD rows needs the real rendered length to size this column correctly.
-    price_width = max((len(currency.fmt_native(q["price"], q.get("currency"))) for q in quotes), default=6)
-    pct_width = max((len(f"{q['change_pct']:+.2f}%") for q in quotes), default=6)
-    dollar_width = max((len(_dollar_str(q["change"])) for q in quotes), default=6)
-    return ticker_width, price_width, pct_width, dollar_width
+def _move_dot(amount: float) -> str:
+    # Emoji instead of ANSI colors, those only render on desktop/web Discord, a colored dot works everywhere.
+    if amount == 0:
+        return "⚪"
+    return "🟢" if amount > 0 else "🔴"
 
 
-def _digest_line(quote: dict, widths: tuple[int, int, int, int]) -> str:
-    # Plain line, not ANSI-colored: ```ansi code blocks only render color on desktop/web Discord, every
-    # other client shows the raw escape codes as broken, misaligned text instead of falling back cleanly.
-    # One line per ticker in the digest DM, today's move shown as both percent and a real dollar amount.
-    ticker_width, price_width, pct_width, dollar_width = widths
-    is_up = quote["change_pct"] >= 0
-    # Plain ASCII, not the ▲/▼ triangle glyphs, those aren't part of every font's actual monospace
-    # character set and can render at a slightly different width than a real character on some
-    # platforms, throwing every column after it out of line for that one row.
-    arrow = "^" if is_up else "v"
-    price_str = currency.fmt_native_padded(quote["price"], quote.get("currency"), price_width)
-    pct_str = f"{quote['change_pct']:+.2f}%"
+def _digest_line(quote: dict) -> str:
+    # Ticker and percent up top, price and dollar change in small text underneath. Normal text instead of a
+    # code block table, so there are no columns to drift out of line and nothing scrolls sideways on a phone.
+    price_str = currency.fmt_native(quote["price"], quote.get("currency"))
     return (
-        f"{quote['ticker']:<{ticker_width}} {price_str}  "
-        f"{arrow}{pct_str:>{pct_width}}  {_dollar_str(quote['change']):>{dollar_width}}"
+        f"{_move_dot(quote['change_pct'])} **{quote['ticker']}**  {quote['change_pct']:+.2f}%\n"
+        f"-# {price_str} · {_dollar_str(quote['change'])}"
     )
 
 
 def _portfolio_row(p: dict, quote: dict) -> dict:
-    # Precomputes every displayed value once, shared by the width pass below and the line-building pass,
-    # so the two can never disagree on what a position's numbers actually are.
+    # Precomputes every displayed value once, so the line below only has to lay them out.
     price = quote["price"]
     direction = p["direction"]
     value = p["shares"] * price
@@ -83,18 +55,10 @@ def _portfolio_row(p: dict, quote: dict) -> dict:
     # instead of recomputing the sign flip its own way.
     pl_dollar = _pl_dollar(direction, p["shares"], p["cost_basis"], price)
     pl_pct = (pl_dollar / cost * 100) if cost else 0.0
-    # A trailing " S" tag, not a symbol, same reasoning as the ^/v swap elsewhere in this file, a real
-    # character can't drift out of alignment on a client whose ansi code block isn't perfectly monospace.
-    display_ticker = f"{p['ticker']} S" if direction == "short" else p["ticker"]
     return {
-        "ticker": display_ticker,
+        "ticker": p["ticker"],
         "is_short": direction == "short",
-        "currency": quote.get("currency") or "USD",
-        "value": value,
-        # Full formatted string ("$1,234.56" or "1,234.56 CAD"), same reasoning as price_width above,
-        # this is what actually gets measured for the column width, not the bare number.
         "value_str": currency.fmt_native(value, quote.get("currency") or "USD"),
-        "today_pct": quote["change_pct"],
         "today_str": f"{quote['change_pct']:+.2f}%",
         "pl_pct": pl_pct,
         "pl_pct_str": f"{pl_pct:+.2f}%",
@@ -102,46 +66,23 @@ def _portfolio_row(p: dict, quote: dict) -> dict:
     }
 
 
-def _portfolio_digest_widths(rows: list[dict], ticker_width: int) -> tuple[int, int, int, int, int]:
-    # Same reasoning as _digest_widths above, sized to this specific portfolio's actual numbers.
-    value_width = max((len(r["value_str"]) for r in rows), default=6)
-    pct_width = max((len(r["today_str"]) for r in rows), default=6)
-    pl_pct_width = max((len(r["pl_pct_str"]) for r in rows), default=6)
-    pl_dollar_width = max((len(r["pl_dollar_str"]) for r in rows), default=6)
-    return ticker_width, value_width, pct_width, pl_pct_width, pl_dollar_width
-
-
-def _portfolio_digest_line(row: dict, widths: tuple[int, int, int, int, int]) -> str:
-    # Value, today's move, and all-time P/L (as both percent and a real dollar amount) on one line,
-    # plain text, same reasoning as the watchlist line above (no ANSI color).
-    ticker_width, value_width, pct_width, pl_pct_width, pl_dollar_width = widths
-    # Same plain-ASCII swap as the watchlist line above, the triangle glyphs risk a per-platform width
-    # inconsistency in Discord's code block that a real character never has.
-    today_arrow = "^" if row["today_pct"] >= 0 else "v"
-    pl_arrow = "^" if row["pl_pct"] >= 0 else "v"
-    value_str = currency.fmt_native_padded(row["value"], row["currency"], value_width)
+def _portfolio_digest_line(row: dict) -> str:
+    # Same shape as the watchlist line above, but the headline number is the all-time P/L, not today's move.
+    tag = " (short)" if row["is_short"] else ""
     return (
-        f"{row['ticker']:<{ticker_width}} {value_str}  "
-        f"{today_arrow}{row['today_str']:>{pct_width}}  {pl_arrow}{row['pl_pct_str']:>{pl_pct_width}}  "
-        f"{row['pl_dollar_str']:>{pl_dollar_width}}"
+        f"{_move_dot(row['pl_pct'])} **{row['ticker']}**{tag}  {row['pl_pct_str']} ({row['pl_dollar_str']})\n"
+        f"-# {row['value_str']} · {row['today_str']} today"
     )
 
 
-def _build_code_block(lines: list[str], prefix: str = "", limit: int = 4096) -> str:
-    # Plain code block, not ```ansi: ANSI color codes only render on desktop/web Discord, every other
-    # client shows the raw escape codes as broken, misaligned text instead of falling back cleanly.
-    # Embed descriptions cap at 4096 chars, 4x an embed field's 1024, comfortably fitting even a large
-    # watchlist or portfolio (rarely more than 100 lines of about 40 characters each) without ever
-    # needing a second "(cont.)" section. Still has a last-resort truncation for a genuinely enormous
-    # list, budgeted correctly against the real limit on every shrink, not appended after already being
-    # at it, the exact off-by-limit mistake made (and caught) once already earlier in this same file.
-    if not lines:
-        return "```\n" + prefix + "\n```"
-
+def _build_list(lines: list[str], prefix: str = "", limit: int = 2800) -> str:
+    # One embed description can hold 4096 characters, but all the embeds in a message share 6000, so the
+    # watchlist and portfolio each get a bit under half. That's still around 50 tickers each, anything
+    # past that gets cut with a note instead of Discord rejecting the whole message.
     shown = list(lines)
     hidden = 0
     while True:
-        body = "```\n" + prefix + "\n".join(shown) + "\n```"
+        body = prefix + "\n".join(shown)
         note = f"\n*+{hidden} more, see the full list on the website.*" if hidden else ""
         if len(body + note) <= limit or not shown:
             return body + note
@@ -151,17 +92,13 @@ def _build_code_block(lines: list[str], prefix: str = "", limit: int = 4096) -> 
 
 def _portfolio_digest_summary(total_value: float, total_today: float, total_pl: float, total_cost: float) -> str:
     # Sits above the per-position lines, same shape as the "Total value / Today / All-time" cards on the website.
-    # Plain text, not ANSI-colored, same reasoning as the rest of this file.
     today_base = total_value - total_today
     today_pct = (total_today / today_base * 100) if today_base else 0.0
     pl_pct = (total_pl / total_cost * 100) if total_cost else 0.0
-    # Labels padded to a common width and every percent at the same 2-decimal precision as the per-position
-    # rows below, "All-time" used to round to 1 decimal while "Today" used 2, an inconsistency worth fixing
-    # alongside the rest of this formatting pass, not just the numbers everyone actually complained about.
     return (
-        f"{'Total':<9}${total_value:,.2f}\n"
-        f"{'Today':<9}{total_today:+,.2f} ({today_pct:+.2f}%)\n"
-        f"{'All-time':<9}{total_pl:+,.2f} ({pl_pct:+.2f}%)"
+        f"Total **${total_value:,.2f}**\n"
+        f"Today **{_dollar_str(total_today)}** ({today_pct:+.2f}%)\n"
+        f"All-time **{_dollar_str(total_pl)}** ({pl_pct:+.2f}%)"
     )
 
 
@@ -170,7 +107,7 @@ async def _build_digest_embed(
 ) -> tuple[list[discord.Embed], bool]:
     # Shared by the daily auto-send and the dropdown's live edit, so both always render identically.
     # Returns a list of embeds (a message can hold up to 10) instead of one embed with fields, so
-    # watchlist and portfolio each get the full 4096-character description budget instead of splitting
+    # watchlist and portfolio each get their own description with plenty of room instead of splitting
     # a 1024-character field into a "(cont.)" second one for anything longer than about 16 lines.
     if quote_cache is None:
         quote_cache = {}
@@ -201,11 +138,10 @@ async def _build_digest_embed(
             if priced_tickers:
                 has_content = True
                 quotes = [quote_cache[t] for t in priced_tickers]
-                widths = _digest_widths(quotes, _ticker_width(priced_tickers))
-                lines = [_digest_line(q, widths) for q in quotes]
+                lines = [_digest_line(q) for q in quotes]
                 embeds.append(
                     discord.Embed(
-                        title="👀 Watchlist", description=_build_code_block(lines), color=discord.Color.blurple()
+                        title="👀 Watchlist", description=_build_list(lines), color=discord.Color.blurple()
                     )
                 )
 
@@ -242,28 +178,12 @@ async def _build_digest_embed(
                     total_pl += _pl_dollar(p["direction"], p["shares"], p["cost_basis"], quote["price"]) * rate
                 summary = _portfolio_digest_summary(total_value, total_today, total_pl, total_cost)
                 rows = [_portfolio_row(p, quote_cache[p["ticker"]]) for p in priced]
-                # Width computed from the already-tagged display strings (a short's " S" suffix included),
-                # not the raw ticker, or a short position's column would come out one character too narrow.
-                ticker_width, value_width, pct_width, pl_pct_width, pl_dollar_width = _portfolio_digest_widths(
-                    rows, _ticker_width(r["ticker"] for r in rows)
-                )
-                widths = (ticker_width, value_width, pct_width, pl_pct_width, pl_dollar_width)
-                lines = [_portfolio_digest_line(r, widths) for r in rows]
-                # Each row dropped its "today"/"P/L" text labels to stay short (a long ANSI line drifts
-                # further out of alignment on Discord clients that don't render the code block perfectly
-                # monospace), this one-time header is what still tells the columns apart. Padding matches
-                # the same dynamic widths the rows themselves use, not a fixed guess.
-                col_header = (
-                    " " * (ticker_width + value_width + 4)
-                    + f"{'today':>{1 + pct_width}}  {'p/l %':>{1 + pl_pct_width}}  {'p/l $':>{pl_dollar_width}}\n"
-                )
-                # The caption sits outside the code block, markdown italics don't render inside one, and
-                # keeping "today" vs "p/l" compact in the header alone wasn't spelling out that p/l is
-                # the position's entire return since you bought it, not anything to do with today.
-                caption = "*today = today's move · p/l = your total return since you bought*"
+                lines = [_portfolio_digest_line(r) for r in rows]
+                # Two different percents per position, this one-time caption is what tells them apart.
+                caption = "-# The big % is your total return since you bought."
                 if any(r["is_short"] for r in rows):
-                    caption += " · *(S) = short position, inverted: it profits when the price drops*"
-                description = caption + "\n" + _build_code_block(lines, prefix=summary + "\n" + col_header)
+                    caption += " A short makes money when the price drops."
+                description = _build_list(lines, prefix=summary + "\n" + caption + "\n\n")
                 embeds.append(discord.Embed(title="💼 Portfolio", description=description, color=discord.Color.blurple()))
 
     if not has_content:
@@ -295,7 +215,7 @@ class DigestContentSelect(discord.ui.Select):
         try:
             await interaction.edit_original_response(embeds=embeds, view=DigestView(self.guild_id, self.user_id, content))
         except discord.HTTPException:
-            # _build_code_block above should already prevent this, but a stuck "thinking..." with zero
+            # _build_list above should already prevent this, but a stuck "thinking..." with zero
             # feedback is worse than an honest error, this is a safety net not the primary fix.
             log.exception("Failed to edit digest message for user %s", self.user_id)
             await interaction.followup.send("Couldn't update the digest, try `/digest` again in a bit.", ephemeral=True)
@@ -524,10 +444,9 @@ async def _build_server_digest_embed(
             # Same as the personal digest's watchlist: biggest mover first, not whatever order /track
             # added them in, this list was never actually sorted despite looking like it should be.
             rows.sort(key=lambda r: r["change_pct"], reverse=True)
-            widths = _digest_widths(rows, _ticker_width(r["ticker"] for r in rows))
-            lines = [_digest_line(r, widths) for r in rows]
+            lines = [_digest_line(r) for r in rows]
             embeds.append(
-                discord.Embed(title="📋 Tracked", description=_build_code_block(lines), color=discord.Color.blurple())
+                discord.Embed(title="📋 Tracked", description=_build_list(lines), color=discord.Color.blurple())
             )
         else:
             header.description = "No data available for the tracked list right now."
@@ -543,10 +462,9 @@ async def _build_server_digest_embed(
             reverse=True,
         )[:8]
         if notable:
-            widths = _digest_widths(notable, _ticker_width(m["ticker"] for m in notable))
             embeds[-1].add_field(
                 name="🔥 Notable movers",
-                value="```\n" + "\n".join(_digest_line(m, widths) for m in notable) + "\n```",
+                value="\n".join(_digest_line(m) for m in notable),
                 inline=False,
             )
 

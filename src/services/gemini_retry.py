@@ -1,7 +1,10 @@
 import logging
 import time
 
+import httpx
 from google.genai import errors as genai_errors, types
+
+from config import GEMINI_FALLBACK_MODEL
 
 log = logging.getLogger("investo.gemini_retry")
 
@@ -17,7 +20,17 @@ _RETRY_BACKOFF_SECONDS = 2
 CLIENT_HTTP_OPTIONS = types.HttpOptions(timeout=15000, retry_options=types.HttpRetryOptions(attempts=1))
 
 
-def generate_with_retry(client, **kwargs):
+def generate_with_retry(client, model, **kwargs):
+    # The main model gets one try. If it's out of free requests (429), overloaded, or hanging, waiting won't
+    # help as much as just asking the lighter model, which has its own quota.
+    try:
+        return client.models.generate_content(model=model, **kwargs)
+    except (genai_errors.APIError, httpx.TransportError) as e:
+        # Anything else in the 400s is a bad key or bad request, the other model would only fail the same way.
+        if isinstance(e, genai_errors.ClientError) and e.code != 429:
+            raise
+        log.warning("%s failed (%s), trying %s", model, getattr(e, "code", type(e).__name__), GEMINI_FALLBACK_MODEL)
+
     # Gemini's own "high demand" 503s are common and genuinely transient (reproduced live: the exact same
     # request succeeds seconds later), worth a couple short retries before actually giving up. A permanent
     # failure (bad key, bad request) raises something other than ServerError, so this doesn't waste time
@@ -25,7 +38,7 @@ def generate_with_retry(client, **kwargs):
     last_error = None
     for attempt in range(_MAX_RETRIES + 1):
         try:
-            return client.models.generate_content(**kwargs)
+            return client.models.generate_content(model=GEMINI_FALLBACK_MODEL, **kwargs)
         except genai_errors.ServerError as e:
             last_error = e
             if attempt < _MAX_RETRIES:
