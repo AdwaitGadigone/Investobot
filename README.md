@@ -1,6 +1,6 @@
 # 📈 Investo
 
-**Live site: [tradeinvesto.xyz](https://tradeinvesto.xyz)**
+**Live site: [tradeinvesto.xyz](https://tradeinvesto.xyz)** · **[Watch the demo](https://www.youtube.com/watch?v=Ic9vDi_w7k0)**
 
 A Discord bot for tracking stocks and crypto, with Canadian support.
 It runs 24/7 and handles everything from live quotes and interactive charts to analyst
